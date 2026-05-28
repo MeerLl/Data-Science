@@ -1,0 +1,122 @@
+{
+  "report_type": "TIME_BASED_REPORT",
+  "source_info": {
+    "frameCount": 5743,
+    "fps": 23.976023976023978,
+    "video_duration_formatted": "0:03:59",
+    "video_duration_seconds": 239.5309583333333,
+    "analysis_timestamp": "2026-05-28T15:14:32.877818"
+  },
+  "detections": [
+    {
+      "startFrame": 575,
+      "endFrame": 623,
+      "start_time": "0:00:24",
+      "end_time": "0:00:26",
+      "time_interval": "0:00:24 - 0:00:26",
+      "subclass": "drugs",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 690,
+      "endFrame": 713,
+      "start_time": "0:00:28",
+      "end_time": "0:00:29",
+      "time_interval": "0:00:28 - 0:00:29",
+      "subclass": "smoking",
+      "confidence": 0.9,
+      "type": "video"
+    },
+    {
+      "startFrame": 743,
+      "endFrame": 863,
+      "start_time": "0:00:31",
+      "end_time": "0:00:36",
+      "time_interval": "0:00:31 - 0:00:36",
+      "subclass": "alcohol",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 983,
+      "endFrame": 1030,
+      "start_time": "0:00:41",
+      "end_time": "0:00:43",
+      "time_interval": "0:00:41 - 0:00:43",
+      "subclass": "drugs",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 1510,
+      "endFrame": 1654,
+      "start_time": "0:01:03",
+      "end_time": "0:01:09",
+      "time_interval": "0:01:03 - 0:01:09",
+      "subclass": "drugs",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 2781,
+      "endFrame": 2853,
+      "start_time": "0:01:56",
+      "end_time": "0:01:59",
+      "time_interval": "0:01:56 - 0:01:59",
+      "subclass": "alcohol",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 3450,
+      "endFrame": 3473,
+      "start_time": "0:02:23",
+      "end_time": "0:02:24",
+      "time_interval": "0:02:23 - 0:02:24",
+      "subclass": "violence",
+      "confidence": 0.9,
+      "type": "video"
+    },
+    {
+      "startFrame": 3565,
+      "endFrame": 3588,
+      "start_time": "0:02:28",
+      "end_time": "0:02:29",
+      "time_interval": "0:02:28 - 0:02:29",
+      "subclass": "violence",
+      "confidence": 0.325,
+      "type": "video"
+    },
+    {
+      "startFrame": 4099,
+      "endFrame": 4147,
+      "start_time": "0:02:51",
+      "end_time": "0:02:53",
+      "time_interval": "0:02:51 - 0:02:53",
+      "subclass": "smoking",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 5514,
+      "endFrame": 5562,
+      "start_time": "0:03:50",
+      "end_time": "0:03:52",
+      "time_interval": "0:03:50 - 0:03:52",
+      "subclass": "alcohol",
+      "confidence": 0.98,
+      "type": "audio"
+    },
+    {
+      "startFrame": 5520,
+      "endFrame": 5543,
+      "start_time": "0:03:50",
+      "end_time": "0:03:51",
+      "time_interval": "0:03:50 - 0:03:51",
+      "subclass": "alcohol",
+      "confidence": 0.9,
+      "type": "video"
+    }
+  ]
+}
