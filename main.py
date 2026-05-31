@@ -22,19 +22,21 @@ from torchvision.models import resnet50, ResNet50_Weights
 from PIL import Image
 import warnings
 warnings.filterwarnings("ignore")
+import subprocess
+from transformers import CLIPProcessor, CLIPModel
 
 # ==================== НАСТРОЙКИ ====================
 VIDEO_PATH = "input_video.mp4"             # путь по умолчанию, если не передан аргумент
 OUTPUT_DIR = "output_analysis"
 FRAME_INTERVAL_SEC = 1.0                   # извлекать кадр каждые N секунд
-CONF_THRESHOLD_YOLO = 0.4
+CONF_THRESHOLD_YOLO = 0.45
 CONF_THRESHOLD_RESNET = 0.3
 CONF_THRESHOLD_OCR = 0.5
-USE_LLM = True                             # включить анализ Qwen-VL
+USE_LLM = False                             # включить анализ Qwen-VL
 LLM_MODEL = "qwen-vl-plus"
 
-DASHSCOPE_API_KEY = "sk-09ddafc1bd4241449dcff6431a8d2993"
-WHISPER_MODEL = "base"
+DASHSCOPE_API_KEY = ""
+WHISPER_MODEL = "medium"
 WHISPER_LANG = "ru"
 OCR_LANGUAGES = ['ru', 'en']
 MERGE_GAP_SEC = 2.0                        # порог склейки интервалов (сек)
@@ -99,11 +101,58 @@ class VideoAnalyzer:
 
         # Загрузка моделей
         print("🚀 Загрузка моделей...")
-        self.whisper_model = whisper.load_model(WHISPER_MODEL)
-        self.yolo = YOLO("yolov8n.pt")
+        self.yolo = YOLO("yolov8s.pt")
         self.resnet, self.resnet_preprocess, self.imagenet_classes = self._load_resnet()
         self.ocr_reader = easyocr.Reader(OCR_LANGUAGES, gpu=False)
         self.whisper_model = whisper.load_model(WHISPER_MODEL)
+        
+        from transformers import CLIPProcessor, CLIPModel, logging as hf_logging
+        hf_logging.set_verbosity_error()
+        self.clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+        self.clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+        self.clip_texts = [
+            "a bag of white powder, drugs",
+            "pills, tablets, medication in a plastic bag",
+            "a syringe with a needle, heroin",
+            "lines of white powder on a mirror, cocaine",
+            "a bottle of alcohol, beer, wine",
+            "a cigarette, smoking, tobacco",
+            "violence, weapons",
+            "a safe everyday scene without drugs, alcohol or violence"
+        ]
+        # Индексы первых 7 описаний — это целевые подклассы
+        self.clip_mapping = {
+            0: "drugs",
+            1: "drugs",
+            2: "drugs",
+            3: "drugs",
+            4: "alcohol",
+            5: "smoking",
+            6: "violence"
+        }
+        
+        self.clip_negative = {
+            "violence": [
+                "a person waving hands, greeting, not violence",
+                "a person talking, explaining, peaceful gesture",
+                "people having a conversation, no fighting"
+            ],
+          
+            "alcohol": [
+                "a glass of water, not alcohol",
+                "a soda bottle, soft drink"
+            ]
+        }
+        
+        print("  Прогрев CLIP...")
+        dummy_img = Image.new("RGB", (224, 224))
+        dummy_inputs = self.clip_processor(
+            text=["test"], images=dummy_img, return_tensors="pt", padding=True
+        )
+        with torch.no_grad():
+            _ = self.clip_model(**dummy_inputs)
+        print("✓ CLIP модель загружена и готова")
+        
         if USE_LLM and DASHSCOPE_API_KEY:
             from openai import OpenAI
             self.llm_client = OpenAI(
@@ -153,7 +202,7 @@ class VideoAnalyzer:
         print(f"✅ Сохранено {saved} кадров")
 
     def analyze_frames(self):
-        print("🔍 Анализ кадров (YOLO, ResNet, OCR, LLM)...")
+        print("🔍 Анализ кадров (YOLO, ResNet, OCR, LLM, CLIP)...")
         raw_video_detections = []
         for idx in range(self.total_saved_frames):
             img_path = os.path.join(self.frames_dir, f"frame_{idx:06d}.jpg")
@@ -215,6 +264,30 @@ class VideoAnalyzer:
                         "confidence": 0.85,
                         "source": "ocr"
                     })
+                    
+            # --- CLIP zero-shot ---
+            if idx % 1 == 0:   # каждый кадр или через один для скорости
+                inputs = self.clip_processor(
+                    text=self.clip_texts,
+                    images=pil_img,       # pil_img уже есть после ResNet
+                    return_tensors="pt",
+                    padding=True
+                )
+                with torch.no_grad():
+                    outputs = self.clip_model(**inputs)
+                logits_per_image = outputs.logits_per_image  # [1, 8]
+                probs = logits_per_image.softmax(dim=-1)
+                # Проверяем первые 7 описаний: если prob > порога, добавляем детекцию
+                for idx_text, prob in enumerate(probs[0][:7]):
+                    if prob > 0.15:   # низкий порог, потому что кадр может быть шумным
+                        subclass = self.clip_mapping[idx_text]
+                        raw_video_detections.append({
+                            "frame_index": frame_num,
+                            "time_sec": time_sec,
+                            "subclass": subclass,
+                            "confidence": round(prob.item(), 3),
+                            "source": "clip"
+                        })
 
             # --- LLM (каждые 30 кадров для экономии) ---
             if self.llm_client and idx % 30 == 0:
@@ -253,15 +326,12 @@ class VideoAnalyzer:
 
         return raw_video_detections
 
-    def analyze_audio(self):
-        print("🎙️ Транскрипция аудио...")
-    
-        # Проверяем существование файла
+    def analyze_audio(self): 
         if not os.path.exists(self.video_path):
             print(f"❌ Видеофайл не найден: {self.video_path}")
             return []
-    
-    # Информационная проверка аудио (как в рабочем коде)
+            
+        # Информационная проверка аудио (как в рабочем коде)
         probe_cmd = [
             "ffprobe", "-v", "error",
             "-select_streams", "a:0",
@@ -269,31 +339,69 @@ class VideoAnalyzer:
             "-of", "csv=p=0",
             self.video_path
         ]
-        has_audio = False
         try:
-            result = subprocess.run(probe_cmd, capture_output=True, text=True)
-            if "audio" in result.stdout:
-                has_audio = True
+            result = subprocess.run(probe_cmd, capture_output=True, text=True, check=False)
+            if result.returncode == 0 and "audio" in result.stdout:
                 print("  ✓ Аудиодорожка обнаружена")
             else:
                 print("  ⚠️ FFprobe не нашёл аудио, но пробуем Whisper...")
-        except:
-            print("  ⚠️ FFprobe недоступен, пробуем Whisper напрямую...")
-    
+        except FileNotFoundError:
+            print("  ⚠️ FFprobe не установлен, пробуем Whisper напрямую...")
+        except Exception as e:
+            print(f"  ⚠️ Ошибка при проверке аудио: {e}")
+            print("  Пробуем Whisper напрямую...")
+  
+        # Быстрое извлечение аудио через ffmpeg во временный wav
+        import tempfile
+        tmp_original = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        tmp_original.close()
+        extract_cmd = [
+            "ffmpeg", "-y", "-i", self.video_path,
+            "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+            tmp_original.name
+        ]
+        subprocess.run(extract_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        
+        print("🎙️ Транскрипция аудио с шумоподавлением...")
+        try:
+            import librosa
+            import soundfile as sf
+            import noisereduce as nr
+
+            print("  Применение шумоподавления...")
+            audio, sr = librosa.load(tmp_original.name, sr=16000, mono=True)
+            reduced_audio = nr.reduce_noise(y=audio, sr=sr, prop_decrease=0.9)
+
+            tmp_clean = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            tmp_clean.close()
+            sf.write(tmp_clean.name, reduced_audio, sr)
+            print(f"  Очищенное аудио сохранено: {tmp_clean.name}")
+            audio_path = tmp_clean.name
+            # Удаляем оригинальный wav
+            os.unlink(tmp_original.name)
+        except Exception as e:
+            print(f"⚠️ Не удалось выполнить шумоподавление: {e}")
+            print("  Используется исходное видео")
+            audio_path = tmp_original.name
+      
         # Всегда пытаемся транскрибировать (Whisper сам разберётся)
         try:
             result = self.whisper_model.transcribe(
-                self.video_path, 
+                audio_path, 
                 language=WHISPER_LANG,
-                fp16=False  # для CPU
+                fp16=False,
+                verbose=False 
             )
         except Exception as e:
             print(f"❌ Ошибка транскрипции: {e}")
             return []
     
+        # Удаляем временный файл, если он создавался
+        if audio_path != self.video_path:
+            os.unlink(audio_path)
+    
         segments = result.get("segments", [])
         print(f"  ✓ Распознано сегментов: {len(segments)}")
-    
         if not segments:
             print("  Внимание: не обнаружено речи.")
             return []
@@ -302,11 +410,9 @@ class VideoAnalyzer:
         transcript_path = os.path.join(self.output_dir, "full_transcript.txt")
         with open(transcript_path, "w", encoding="utf-8") as f:
             for seg in segments:
-                start = seg["start"]
-                end = seg["end"]
                 text = seg["text"].strip()
                 if text:
-                    f.write(f"[{start:.2f} - {end:.2f}] {text}\n")
+                    f.write(f"[{seg['start']:.2f} - {seg['end']:.2f}] {text}\n")
         print(f"  Транскрипция сохранена: {transcript_path}")
     
         # Выводим в консоль
@@ -322,10 +428,8 @@ class VideoAnalyzer:
             text = seg["text"].strip().lower()
             start = seg["start"]
             end = seg["end"]
-        
             if not text:
                 continue
-            
             for subclass, words in KEYWORDS.items():
                 for word in words:
                     if word in text or (len(word) > 5 and (word[:4] in text or word[-4:] in text)):
